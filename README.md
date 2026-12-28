@@ -18,7 +18,14 @@ There are breaking changes between WDIO v4 and v5 with how custom reporters work
 | >= 5.0.0           | v7   |
 | >= 6.0.0           | v8   |
 | >= 7.0.0           | v9   |
+| >= 8.0.0           | v10  |
 
+
+# WDIO v10 Compatibility
+
+Version 8 needs WebdriverIO 10 and Node.js 22.23.4, 24.22.1 or 26.12.1 (or a later release of these lines). The installation and the configuration are the same as for WDIO v9.
+
+In WDIO v10, Mocha reports the tests that a failed `before` or `beforeEach` hook skipped as **failed**, not as skipped (see [`failHookAffectedTests`](https://webdriver.io/docs/v10-migration#mocha)). Set `mochaOpts.failHookAffectedTests` to `false` to report them as skipped, as before.
 
 # WDIO v9 Compatibility
 ## Installation

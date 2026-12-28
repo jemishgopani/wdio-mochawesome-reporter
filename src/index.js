@@ -10,14 +10,17 @@ class WdioMochawesomeReporter extends WDIOReporter {
         options = Object.assign(options)
         super(options)
         this.pendingContext = []
+        this.failedHookSuites = new Set()
         this.registerListeners()
     }
 
     onRunnerStart (runner) {
+        WdioMochawesomeReporter.clearTestCache()
+        this.failedHookSuites.clear()
         this.config = runner.config
         this.sanitizedCaps = runner.sanitizedCapabilities
         // Set sessionId
-        if (runner.isMultiremote) {
+        if (runner.isMultiRemote) {
             this.sessionId = {}
             for (const name in runner.capabilities) {
                 this.sessionId[name] = runner.capabilities[name].sessionId
@@ -66,8 +69,10 @@ class WdioMochawesomeReporter extends WDIOReporter {
         this.currSuite = new Suite(false, suite, this.sanitizedCaps)
         this.results.stats.incrementSuites()
 
-        // Extract tests from spec file if available
-        if (suite.file) {
+        // Extract tests from spec file if available. Only once per file: every describe block
+        // starts a suite, and a second read would reset the state of the tests that already ran
+        const cacheKey = suite.file && path.resolve(suite.file)
+        if (cacheKey && !(WdioMochawesomeReporter.testCache || {})[cacheKey]) {
             try {
                 const tests = this.extractTestsFromSpecFile(suite.file)
                 if (tests.length > 0) {
@@ -76,9 +81,7 @@ class WdioMochawesomeReporter extends WDIOReporter {
                         WdioMochawesomeReporter.testCache = {}
                     }
 
-                    // Use normalized path as key
-                    const normalizedPath = path.resolve(suite.file)
-                    WdioMochawesomeReporter.testCache[normalizedPath] = tests
+                    WdioMochawesomeReporter.testCache[cacheKey] = tests
                 }
             } catch (error) {
                 console.error(`Error extracting tests from ${suite.file}:`, error.message)
@@ -213,19 +216,8 @@ class WdioMochawesomeReporter extends WDIOReporter {
                 diff: null
             }
 
-            for (const test of WdioMochawesomeReporter.testCache[this.currSuite.file]) {
-                if (test.state === 'none') {
-                    const skippedTest = new Test(test, this.currSuite.uuid)
-                    test.state = 'skipped'
-                    skippedTest.updateResult(test)
-
-                    // Stringify context only if it exists
-                    if (skippedTest.context) {
-                        skippedTest.context = JSON.stringify(skippedTest.context)
-                    }
-                    this.currSuite.addTest(skippedTest)
-                    this.results.stats.incrementTests(skippedTest)
-                }
+            if (this.currSuite) {
+                this.failedHookSuites.add(this.currSuite)
             }
         } else {
             this.currHook.state = 'passed'
@@ -288,7 +280,34 @@ class WdioMochawesomeReporter extends WDIOReporter {
         this.results.results[0].addSuite(this.currSuite)
     }
 
+    // Add the tests that never ran because of a failed hook. This waits for the end of the
+    // run: with Mocha's `failHookAffectedTests` (on by default in WDIO v10) the framework
+    // reports most of these tests itself, right after the hook
+    addTestsSkippedByHooks () {
+        const testCache = WdioMochawesomeReporter.testCache || {}
+
+        for (const suite of this.failedHookSuites) {
+            for (const test of testCache[suite.file] || []) {
+                if (test.state !== 'none') {
+                    continue
+                }
+                const skippedTest = new Test(test, suite.uuid)
+                test.state = 'skipped'
+                skippedTest.updateResult(test)
+
+                // Stringify context only if it exists
+                if (skippedTest.context) {
+                    skippedTest.context = JSON.stringify(skippedTest.context)
+                }
+                suite.addTest(skippedTest)
+                this.results.stats.incrementTests(skippedTest)
+            }
+        }
+        this.failedHookSuites.clear()
+    }
+
     onRunnerEnd (runner) {
+        this.addTestsSkippedByHooks()
         this.results.stats.end = runner.end
         this.results.stats.duration = runner.duration
         this.write(JSON.stringify(this.results))

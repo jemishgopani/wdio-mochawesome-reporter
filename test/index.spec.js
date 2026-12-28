@@ -1,3 +1,6 @@
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const WdioMochawesomeReporter = require('../src/index').default
 
 describe('Reporter Tests', () => {
@@ -101,6 +104,80 @@ describe('Reporter Tests', () => {
         expect(reporter.currSuite.duration).toBe(suite.duration)
         expect(reporter.results.stats.suites).toBe(1)
         expect(reporter.results.results[0].suites.length).toBe(1)
+    })
+
+    describe('tests skipped by a failed hook', () => {
+        const file = '/specs/sample.spec.js'
+        const hook = { title: '"before each" hook', error: { message: 'boom', stack: 'boom' } }
+        const titles = () => reporter.currSuite.tests.map(({ title, state }) => `${title}: ${state}`)
+
+        beforeEach(() => {
+            reporter.write = jest.fn()
+            reporter.onSuiteStart({ title: 'sample suite', file: undefined })
+            reporter.currSuite.file = file
+            WdioMochawesomeReporter.testCache = {
+                [file]: [{ title: 'one', state: 'none' }, { title: 'two', state: 'none' }]
+            }
+        })
+
+        afterEach(() => WdioMochawesomeReporter.clearTestCache())
+
+        it('adds the tests that the framework did not report', () => {
+            reporter.onHookStart(hook)
+            reporter.onHookEnd(hook)
+            reporter.onRunnerEnd(runner)
+
+            expect(titles()).toEqual(['one: skipped', 'two: skipped'])
+            expect(reporter.results.stats).toMatchObject({ tests: 2, failures: 0, skipped: 2 })
+        })
+
+        it('does not add a test again that the framework reported as failed', () => {
+            reporter.onHookStart(hook)
+            reporter.onHookEnd(hook)
+            for (const title of ['one', 'two']) {
+                const test = { title, state: 'failed', error: { message: 'boom', stack: 'boom' } }
+                reporter.onTestStart(test)
+                reporter.onTestEnd(test)
+            }
+            reporter.onRunnerEnd(runner)
+
+            expect(titles()).toEqual(['one: failed', 'two: failed'])
+            expect(reporter.results.stats).toMatchObject({ tests: 2, failures: 2, skipped: 0 })
+        })
+
+        it('does not add a test of an earlier describe block again', () => {
+            const spec = path.join(os.tmpdir(), `mochawesome-reporter-${process.pid}.spec.js`)
+            fs.writeFileSync(spec, 'it("one", () => {})\nit("two", () => {})\n')
+            WdioMochawesomeReporter.clearTestCache()
+
+            for (const title of ['one', 'two']) {
+                reporter.onSuiteStart({ title: `suite ${title}`, file: spec })
+                reporter.onTestStart({ title })
+                reporter.onTestEnd({ title, state: 'passed' })
+            }
+            reporter.onHookStart(hook)
+            reporter.onHookEnd(hook)
+            reporter.onRunnerEnd(runner)
+            fs.unlinkSync(spec)
+
+            expect(titles()).toEqual(['two: passed'])
+            expect(reporter.results.stats).toMatchObject({ tests: 2, passes: 2, skipped: 0 })
+        })
+
+        it('adds nothing when no hook failed', () => {
+            reporter.onRunnerEnd(runner)
+
+            expect(reporter.results.stats.tests).toBe(0)
+        })
+    })
+
+    it('stores the session id of each multi-remote instance', () => {
+        reporter.onRunnerStart({
+            isMultiRemote: true,
+            capabilities: { a: { sessionId: '1' }, b: { sessionId: '2' } }
+        })
+
+        expect(reporter.sessionId).toEqual({ a: '1', b: '2' })
     })
 
     it('onRunnerEnd', () => {
